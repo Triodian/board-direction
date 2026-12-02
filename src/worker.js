@@ -6,7 +6,7 @@
 //   email    → Cloudflare Email Service binding EMAIL, only when NOTIFY_SENDING is "on"
 // The same handler runs on Node with SQLite (src/node.js, lib/platform/node.js): env is the platform (development plan ID.3);
 // the APPETITE service binding becomes HTTPS with LINK_SECRET there (lib/platform/links.js).
-import { whoIs, handleAuth, gate, markDemo } from '../lib/identity/session.js';
+import { whoIs, handleAuth, gate, markDemo, demoViewer, viewerRefusal } from '../lib/identity/session.js';
 import { serviceLink, handleLink } from '../lib/platform/links.js';
 import { statusForService } from './status.js';
 import { d1Store } from '../lib/store/d1.js';
@@ -93,13 +93,17 @@ export default {
 
     const who = await whoIs(request, env);
     if (!who.email) return json({ error: who.error }, who.status || 401);
+    // The open demo is view-only: a viewer changes nothing, sees no administration and causes no email.
+    const refused = await viewerRefusal(request, env);
+    if (refused) return refused;
+    const viewer = await demoViewer(request, env);
     if (!env.DB) return json({ error: 'The database is not connected to this site yet.' }, 503);
 
     try {
       const r = await handle({
         method: request.method, path: url.pathname, email: who.email, text: () => request.text(),
         firstAdmins: String(env.FIRST_ADMINS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean),
-        site: env.SITE_LABEL || '', defaults: { jurisdiction: String(env.DEFAULT_JURISDICTION || 'AU').toUpperCase(), sector: env.DEFAULT_SECTOR || '' }, origin: siteUrl(env, request), sender: emailSender(env), defer: p => ctx.waitUntil(p), readBoardView: boardViewReader(env), readEvidence: evidenceReader(env),
+        site: env.SITE_LABEL || '', defaults: { jurisdiction: String(env.DEFAULT_JURISDICTION || 'AU').toUpperCase(), sector: env.DEFAULT_SECTOR || '' }, origin: siteUrl(env, request), sender: viewer ? null : emailSender(env), defer: p => ctx.waitUntil(p), readBoardView: boardViewReader(env), readEvidence: evidenceReader(env),
       }, storeFor(env));
       return json(r.body, r.status);
     } catch (e) {
